@@ -1,0 +1,370 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---------- Shared Primitive Helpers ----------
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidShareToken(token) {
+      return token is string && token.size() >= 24 && token.size() <= 64 && token.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function sharedProjectPath(shareToken) {
+      return /databases/$(database)/documents/sharedProjects/$(shareToken);
+    }
+
+    function projectPath(projectId) {
+      return /databases/$(database)/documents/projects/$(projectId);
+    }
+
+    function getSharedProject(shareToken) {
+      return get(sharedProjectPath(shareToken)).data;
+    }
+
+    function isSharedProjectOwner(shareToken) {
+      return isVerifiedUser()
+        && exists(sharedProjectPath(shareToken))
+        && getSharedProject(shareToken).ownerUid == request.auth.uid;
+    }
+
+    function isSharedProjectOwnerAfter(shareToken) {
+      return isVerifiedUser()
+        && existsAfter(sharedProjectPath(shareToken))
+        && getAfter(sharedProjectPath(shareToken)).data.ownerUid == request.auth.uid;
+    }
+
+    // ---------- Validation Blueprints ----------
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'shareToken',
+          'title',
+          'clientCommentsEnabled',
+          'completedCount',
+          'totalCount',
+          'openCommentCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'shareToken',
+          'title',
+          'clientCommentsEnabled',
+          'completedCount',
+          'totalCount',
+          'openCommentCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && isValidShareToken(data.shareToken)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.clientCommentsEnabled is bool
+        && data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 5000
+        && data.totalCount is int && data.totalCount >= 0 && data.totalCount <= 5000
+        && data.completedCount <= data.totalCount
+        && data.openCommentCount is int && data.openCommentCount >= 0 && data.openCommentCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedProject(data) {
+      return data.keys().hasAll([
+          'projectId',
+          'ownerUid',
+          'title',
+          'clientCommentsEnabled',
+          'completedCount',
+          'totalCount',
+          'openCommentCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'projectId',
+          'ownerUid',
+          'title',
+          'clientCommentsEnabled',
+          'completedCount',
+          'totalCount',
+          'openCommentCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.projectId)
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
+        && data.clientCommentsEnabled is bool
+        && data.completedCount is int && data.completedCount >= 0 && data.completedCount <= 5000
+        && data.totalCount is int && data.totalCount >= 0 && data.totalCount <= 5000
+        && data.completedCount <= data.totalCount
+        && data.openCommentCount is int && data.openCommentCount >= 0 && data.openCommentCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll([
+          'ownerUid',
+          'title',
+          'note',
+          'completed',
+          'collapsed',
+          'order',
+          'subtasks',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerUid',
+          'title',
+          'note',
+          'completed',
+          'collapsed',
+          'order',
+          'subtasks',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.ownerUid)
+        && data.ownerUid == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.note is string && data.note.size() <= 600
+        && data.completed is bool
+        && data.collapsed is bool
+        && data.order is int && data.order >= 0 && data.order <= 10000
+        && data.subtasks is list
+        && data.subtasks.size() <= 50
+        && (data.subtasks.size() == 0 || data.subtasks[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll([
+          'taskId',
+          'subtaskId',
+          'author',
+          'text',
+          'resolved',
+          'isOwner',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'taskId',
+          'subtaskId',
+          'author',
+          'text',
+          'resolved',
+          'isOwner',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.taskId)
+        && data.subtaskId is string
+        && (data.subtaskId == '' || isValidId(data.subtaskId))
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 60
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1500
+        && data.resolved is bool
+        && data.isOwner is bool
+        && data.createdAt is timestamp
+        && (!data.keys().hasAny(['updatedAt']) || data.updatedAt is timestamp);
+    }
+
+    // ---------- /projects/{projectId} (Owner-private index) ----------
+    match /projects/{projectId} {
+      allow get: if isVerifiedUser()
+        && isValidId(projectId)
+        && existing().ownerUid == request.auth.uid;
+
+      allow list: if isVerifiedUser()
+        && resource.data.ownerUid == request.auth.uid;
+
+      allow create: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(sharedProjectPath(incoming().shareToken));
+
+      allow update: if isVerifiedUser()
+        && isValidId(projectId)
+        && isValidProject(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Sync metadata / summary counts
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'clientCommentsEnabled',
+            'completedCount',
+            'totalCount',
+            'openCommentCount',
+            'updatedAt'
+          ])
+          || (
+            // Action: Rotate share token atomically
+            incoming().diff(existing()).affectedKeys().hasOnly(['shareToken', 'updatedAt'])
+            && isValidShareToken(incoming().shareToken)
+            && existsAfter(sharedProjectPath(incoming().shareToken))
+          )
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(projectId)
+        && existing().ownerUid == request.auth.uid;
+    }
+
+    // ---------- /sharedProjects/{shareToken} (Private capability link) ----------
+    match /sharedProjects/{shareToken} {
+      // Never allow listing or scraping share tokens
+      allow list: if false;
+
+      // Anyone holding the exact unguessable link can read project summary (contains zero PII)
+      allow get: if isValidShareToken(shareToken);
+
+      allow create: if isVerifiedUser()
+        && isValidShareToken(shareToken)
+        && isValidSharedProject(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(projectPath(incoming().projectId))
+        && getAfter(projectPath(incoming().projectId)).data.ownerUid == request.auth.uid
+        && getAfter(projectPath(incoming().projectId)).data.shareToken == shareToken;
+
+      allow update: if isVerifiedUser()
+        && isValidShareToken(shareToken)
+        && isValidSharedProject(incoming())
+        && existing().ownerUid == request.auth.uid
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().projectId == existing().projectId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'clientCommentsEnabled',
+          'completedCount',
+          'totalCount',
+          'openCommentCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser()
+        && isValidShareToken(shareToken)
+        && existing().ownerUid == request.auth.uid;
+
+      // ---------- /sharedProjects/{shareToken}/tasks/{taskId} ----------
+      match /tasks/{taskId} {
+        allow get: if isValidShareToken(shareToken)
+          && isValidId(taskId)
+          && exists(sharedProjectPath(shareToken));
+
+        allow list: if isValidShareToken(shareToken)
+          && exists(sharedProjectPath(shareToken));
+
+        allow create: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(taskId)
+          && isValidTask(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isSharedProjectOwnerAfter(shareToken);
+
+        allow update: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(taskId)
+          && isValidTask(incoming())
+          && existing().ownerUid == request.auth.uid
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isSharedProjectOwner(shareToken)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'note',
+            'completed',
+            'collapsed',
+            'order',
+            'subtasks',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(taskId)
+          && existing().ownerUid == request.auth.uid
+          && isSharedProjectOwner(shareToken);
+      }
+
+      // ---------- /sharedProjects/{shareToken}/comments/{commentId} ----------
+      match /comments/{commentId} {
+        allow get: if isValidShareToken(shareToken)
+          && isValidId(commentId)
+          && exists(sharedProjectPath(shareToken));
+
+        allow list: if isValidShareToken(shareToken)
+          && exists(sharedProjectPath(shareToken));
+
+        allow create: if isValidShareToken(shareToken)
+          && isValidId(commentId)
+          && isValidComment(incoming())
+          && incoming().createdAt == request.time
+          && (
+            isSharedProjectOwnerAfter(shareToken)
+            || (
+              exists(sharedProjectPath(shareToken))
+              && getSharedProject(shareToken).clientCommentsEnabled == true
+              && incoming().isOwner == false
+              && incoming().resolved == false
+            )
+          );
+
+        allow update: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(commentId)
+          && isValidComment(incoming())
+          && isSharedProjectOwner(shareToken)
+          && incoming().createdAt == existing().createdAt
+          && incoming().taskId == existing().taskId
+          && incoming().subtaskId == existing().subtaskId
+          && incoming().author == existing().author
+          && incoming().isOwner == existing().isOwner
+          && incoming().diff(existing()).affectedKeys().hasOnly(['resolved', 'text', 'updatedAt'])
+          && (!incoming().diff(existing()).affectedKeys().hasAny(['updatedAt']) || incoming().updatedAt == request.time);
+
+        allow delete: if isVerifiedUser()
+          && isValidShareToken(shareToken)
+          && isValidId(commentId)
+          && isSharedProjectOwner(shareToken);
+      }
+    }
+  }
+}

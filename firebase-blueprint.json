@@ -1,0 +1,245 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Project",
+      "description": "Owner-private project index document linking to the capability-based sharedProject record.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shareToken": {
+          "type": "string",
+          "minLength": 24,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "clientCommentsEnabled": {
+          "type": "boolean"
+        },
+        "completedCount": {
+          "type": "integer"
+        },
+        "totalCount": {
+          "type": "integer"
+        },
+        "openCommentCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "shareToken",
+        "title",
+        "clientCommentsEnabled",
+        "completedCount",
+        "totalCount",
+        "openCommentCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedProject": {
+      "title": "SharedProject",
+      "description": "Public-by-capability project record keyed by an unguessable shareToken. Contains no owner PII.",
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "clientCommentsEnabled": {
+          "type": "boolean"
+        },
+        "completedCount": {
+          "type": "integer"
+        },
+        "totalCount": {
+          "type": "integer"
+        },
+        "openCommentCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "projectId",
+        "ownerUid",
+        "title",
+        "clientCommentsEnabled",
+        "completedCount",
+        "totalCount",
+        "openCommentCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProjectTask": {
+      "title": "ProjectTask",
+      "description": "A main checklist task with a bounded array of subtasks under a shared project.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "completed": {
+          "type": "boolean"
+        },
+        "collapsed": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "integer"
+        },
+        "subtasks": {
+          "type": "array",
+          "description": "Bounded list (max 50) of subtask maps {id, title, note, completed}."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerUid",
+        "title",
+        "note",
+        "completed",
+        "collapsed",
+        "order",
+        "subtasks",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ProjectComment": {
+      "title": "ProjectComment",
+      "description": "A comment attached to a main task or subtask. Clients holding the private share link can create comments when enabled.",
+      "type": "object",
+      "properties": {
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "subtaskId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$"
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "isOwner": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "taskId",
+        "subtaskId",
+        "author",
+        "text",
+        "resolved",
+        "isOwner",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/Project"
+      },
+      "description": "Owner-private project management index. Strictly accessible only by the verified ownerUid."
+    },
+    "/sharedProjects/{shareToken}": {
+      "schema": {
+        "$ref": "#/entities/SharedProject"
+      },
+      "description": "Capability-link project document readable via exact unguessable shareToken; listing is forbidden."
+    },
+    "/sharedProjects/{shareToken}/tasks/{taskId}": {
+      "schema": {
+        "$ref": "#/entities/ProjectTask"
+      },
+      "description": "Checklist tasks for a shared project. Readable via shareToken; writable only by the project owner."
+    },
+    "/sharedProjects/{shareToken}/comments/{commentId}": {
+      "schema": {
+        "$ref": "#/entities/ProjectComment"
+      },
+      "description": "Task and subtask comments. Zero-login clients with the shareToken can post unresolved non-owner comments when enabled."
+    }
+  }
+}

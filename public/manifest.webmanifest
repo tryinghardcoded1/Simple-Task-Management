@@ -1,0 +1,32 @@
+{
+  "id": "/",
+  "name": "ClientCheck — Interactive Client Checklist",
+  "short_name": "ClientCheck",
+  "description": "Interactive, zero-login client checklist with subtasks, comments, paste-to-generate import, Markdown/JSON export, and shareable links.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f8fafc",
+  "theme_color": "#4f46e5",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
