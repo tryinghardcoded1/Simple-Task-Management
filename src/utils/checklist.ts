@@ -168,35 +168,232 @@ function stripLineMarker(trimmed: string): { text: string; completed: boolean } 
   return { text: rest.trim(), completed };
 }
 
+function classifyOutlineLine(trimmed: string): {
+  kind: 'heading' | 'numbered' | 'checkbox' | 'bullet' | 'plain';
+  text: string;
+  completed: boolean;
+} {
+  if (/^#{1,4}\s+/.test(trimmed)) {
+    const stripped = trimmed.replace(/^#{1,4}\s+/, '');
+    const { text, completed } = stripLineMarker(stripped);
+    return { kind: 'heading', text, completed };
+  }
+
+  if (/^\d+[.)]\s+/.test(trimmed)) {
+    const { text, completed } = stripLineMarker(trimmed);
+    return { kind: 'numbered', text, completed };
+  }
+
+  if (/^(?:[-*•+]\s+)?\[[ xX]\]\s*/.test(trimmed)) {
+    const { text, completed } = stripLineMarker(trimmed);
+    return { kind: 'checkbox', text, completed };
+  }
+
+  if (/^[-*•+]\s+/.test(trimmed)) {
+    const { text, completed } = stripLineMarker(trimmed);
+    return { kind: 'bullet', text, completed };
+  }
+
+  return { kind: 'plain', text: trimmed, completed: false };
+}
+
 export function parseChecklistOutline(rawInput: string): ParsedTask[] {
   const lines = rawInput.replace(/\r\n/g, '\n').split('\n');
+  const classifiedLines = lines
+    .map((rawLine) => {
+      if (!rawLine.trim()) return null;
+      const expandedIndent = rawLine.replace(/\t/g, '  ');
+      const leadingSpaces = expandedIndent.length - expandedIndent.trimStart().length;
+      const isIndented = leadingSpaces >= 2;
+      const trimmed = rawLine.trim();
+      return { isIndented, ...classifyOutlineLine(trimmed) };
+    })
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  // When top-level numbered items exist (e.g., "1. Epic Signs"), treat numbered lines
+  // (and markdown headings) as main tasks and non-indented lines underneath as subtasks.
+  const hasNumberedSections = classifiedLines.some(
+    (entry) => !entry.isIndented && entry.kind === 'numbered'
+  );
+
   const result: ParsedTask[] = [];
   let currentTask: ParsedTask | null = null;
+  let currentTaskIsBullet = false;
 
-  for (const rawLine of lines) {
-    if (!rawLine.trim()) continue;
-
-    // Treat tabs or 2+ leading spaces as indented subtask
-    const expandedIndent = rawLine.replace(/\t/g, '  ');
-    const leadingSpaces = expandedIndent.length - expandedIndent.trimStart().length;
-    const isIndented = leadingSpaces >= 2;
-    const trimmed = rawLine.trim();
-
-    // Strip optional markdown headings (# / ##) on top-level lines
-    const headingStripped = !isIndented ? trimmed.replace(/^#{1,4}\s+/, '') : trimmed;
-    const { text, completed } = stripLineMarker(headingStripped);
-    const { title, note } = splitInlineNote(text);
+  for (const entry of classifiedLines) {
+    const { title, note } = splitInlineNote(entry.text);
     if (!title) continue;
 
-    if (isIndented && currentTask) {
-      currentTask.subtasks.push({ title, note, completed });
-    } else {
-      currentTask = { title, note, completed, subtasks: [] };
-      result.push(currentTask);
+    if (entry.isIndented && currentTask) {
+      currentTask.subtasks.push({ title, note, completed: entry.completed });
+      continue;
     }
+
+    if (entry.kind === 'heading' || entry.kind === 'numbered') {
+      currentTask = { title, note, completed: entry.completed, subtasks: [] };
+      currentTaskIsBullet = false;
+      result.push(currentTask);
+      continue;
+    }
+
+    if (hasNumberedSections && currentTask) {
+      currentTask.subtasks.push({ title, note, completed: entry.completed });
+      continue;
+    }
+
+    if (entry.kind === 'checkbox' && currentTask && !currentTaskIsBullet) {
+      currentTask.subtasks.push({ title, note, completed: entry.completed });
+      continue;
+    }
+
+    currentTask = { title, note, completed: entry.completed, subtasks: [] };
+    currentTaskIsBullet = entry.kind === 'bullet';
+    result.push(currentTask);
   }
 
   return result;
+}
+
+export const MAX_SUBTASKS_PER_TASK = 50;
+
+export type DragItem =
+  | { kind: 'task'; taskId: string }
+  | { kind: 'subtask'; taskId: string; subtaskId: string };
+
+export type DropTarget =
+  | { kind: 'task'; taskId: string; position: 'before' | 'after' | 'into' }
+  | { kind: 'subtask'; taskId: string; subtaskId: string; position: 'before' | 'after' };
+
+export type MoveResult =
+  | { ok: true; tasks: TaskItem[]; flattenedCount: number }
+  | { ok: false; reason: 'noop' | 'limit' | 'missing' };
+
+export function moveChecklistItem(
+  tasks: TaskItem[],
+  source: DragItem,
+  target: DropTarget
+): MoveResult {
+  // Guard self-drops and invalid cycles
+  if (source.kind === 'task' && target.taskId === source.taskId) {
+    return { ok: false, reason: 'noop' };
+  }
+  if (
+    source.kind === 'subtask' &&
+    target.kind === 'subtask' &&
+    source.taskId === target.taskId &&
+    source.subtaskId === target.subtaskId
+  ) {
+    return { ok: false, reason: 'noop' };
+  }
+  if (
+    source.kind === 'subtask' &&
+    target.kind === 'task' &&
+    target.position === 'into' &&
+    source.taskId === target.taskId
+  ) {
+    return { ok: false, reason: 'noop' };
+  }
+
+  const cloneTasks = (): TaskItem[] =>
+    tasks.map((t) => ({
+      ...t,
+      subtasks: t.subtasks.map((s) => ({ ...s })),
+    }));
+
+  const next = cloneTasks();
+
+  if (source.kind === 'task') {
+    const srcIdx = next.findIndex((t) => t.id === source.taskId);
+    if (srcIdx === -1) return { ok: false, reason: 'missing' };
+    const srcTask = next[srcIdx];
+
+    if (target.kind === 'task' && (target.position === 'before' || target.position === 'after')) {
+      const [removed] = next.splice(srcIdx, 1);
+      const tgtIdx = next.findIndex((t) => t.id === target.taskId);
+      if (tgtIdx === -1) return { ok: false, reason: 'missing' };
+      const insertAt = target.position === 'before' ? tgtIdx : tgtIdx + 1;
+      if (insertAt === srcIdx) return { ok: false, reason: 'noop' };
+      next.splice(insertAt, 0, removed);
+      return { ok: true, tasks: next, flattenedCount: 0 };
+    }
+
+    // Demote task (and any nested subtasks) into target task's subtasks
+    const tgtTask = next.find((t) => t.id === target.taskId);
+    if (!tgtTask) return { ok: false, reason: 'missing' };
+    const newEntries: Subtask[] = [
+      {
+        id: srcTask.id,
+        title: srcTask.title,
+        note: srcTask.note,
+        completed: srcTask.completed,
+        comments: srcTask.comments,
+      },
+      ...srcTask.subtasks,
+    ];
+    if (tgtTask.subtasks.length + newEntries.length > MAX_SUBTASKS_PER_TASK) {
+      return { ok: false, reason: 'limit' };
+    }
+
+    next.splice(srcIdx, 1);
+    const updatedTarget = next.find((t) => t.id === target.taskId)!;
+    if (target.kind === 'subtask') {
+      const subIdx = updatedTarget.subtasks.findIndex((s) => s.id === target.subtaskId);
+      if (subIdx === -1) return { ok: false, reason: 'missing' };
+      const insertAt = target.position === 'before' ? subIdx : subIdx + 1;
+      updatedTarget.subtasks.splice(insertAt, 0, ...newEntries);
+    } else {
+      updatedTarget.subtasks.push(...newEntries);
+    }
+    updatedTarget.collapsed = false;
+    return { ok: true, tasks: next, flattenedCount: srcTask.subtasks.length };
+  }
+
+  // source.kind === 'subtask'
+  const srcParent = next.find((t) => t.id === source.taskId);
+  if (!srcParent) return { ok: false, reason: 'missing' };
+  const srcSubIdx = srcParent.subtasks.findIndex((s) => s.id === source.subtaskId);
+  if (srcSubIdx === -1) return { ok: false, reason: 'missing' };
+
+  if (target.kind === 'task' && (target.position === 'before' || target.position === 'after')) {
+    // Promote subtask to a main task at target position
+    const [removedSub] = srcParent.subtasks.splice(srcSubIdx, 1);
+    const tgtIdx = next.findIndex((t) => t.id === target.taskId);
+    if (tgtIdx === -1) return { ok: false, reason: 'missing' };
+    const promoted: TaskItem = {
+      id: removedSub.id,
+      title: removedSub.title,
+      note: removedSub.note,
+      completed: removedSub.completed,
+      collapsed: false,
+      comments: removedSub.comments,
+      subtasks: [],
+    };
+    const insertAt = target.position === 'before' ? tgtIdx : tgtIdx + 1;
+    next.splice(insertAt, 0, promoted);
+    return { ok: true, tasks: next, flattenedCount: 0 };
+  }
+
+  const tgtParent = next.find((t) => t.id === target.taskId);
+  if (!tgtParent) return { ok: false, reason: 'missing' };
+  const sameParent = srcParent.id === tgtParent.id;
+  if (!sameParent && tgtParent.subtasks.length + 1 > MAX_SUBTASKS_PER_TASK) {
+    return { ok: false, reason: 'limit' };
+  }
+
+  const [removedSub] = srcParent.subtasks.splice(srcSubIdx, 1);
+  if (target.kind === 'task') {
+    tgtParent.subtasks.push(removedSub);
+  } else {
+    const tgtSubIdx = tgtParent.subtasks.findIndex((s) => s.id === target.subtaskId);
+    if (tgtSubIdx === -1) return { ok: false, reason: 'missing' };
+    const insertAt = target.position === 'before' ? tgtSubIdx : tgtSubIdx + 1;
+    if (sameParent && insertAt === srcSubIdx) {
+      return { ok: false, reason: 'noop' };
+    }
+    tgtParent.subtasks.splice(insertAt, 0, removedSub);
+  }
+  tgtParent.collapsed = false;
+  return { ok: true, tasks: next, flattenedCount: 0 };
 }
 
 export function parsedTasksToTaskItems(parsed: ParsedTask[]): TaskItem[] {

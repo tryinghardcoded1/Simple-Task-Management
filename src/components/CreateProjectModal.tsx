@@ -167,12 +167,13 @@ export function CreateProjectModal({
                       value={outline}
                       onChange={(e) => setOutline(e.target.value)}
                       rows={6}
-                      placeholder={`1. Kickoff\n  - [ ] Confirm timeline\n  - [ ] Share brand files`}
+                      placeholder={`1. Design Phase\n- [ ] Homepage and service pages\n- [ ] Contact form`}
                       className="w-full rounded-lg border border-slate-200 bg-white p-3 font-mono text-[12px] leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/15"
                     />
                     <p className="text-[12px] text-slate-500 tabular-nums">
                       Parsed {parsedFromOutline.length}{' '}
-                      {parsedFromOutline.length === 1 ? 'main task' : 'main tasks'}
+                      {parsedFromOutline.length === 1 ? 'main task' : 'main tasks'} ·{' '}
+                      {parsedFromOutline.reduce((sum, t) => sum + t.subtasks.length, 0)} subtasks
                     </p>
                   </div>
                 )}

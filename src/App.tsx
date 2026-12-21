@@ -4,6 +4,7 @@ import {
   CheckSquare,
   FolderOpen,
   FolderPlus,
+  GripVertical,
   Link2,
   Plus,
   RefreshCw,
@@ -61,14 +62,18 @@ import type {
 } from './types';
 import {
   AUTHOR_STORAGE_KEY,
+  MAX_SUBTASKS_PER_TASK,
   computeProgress,
   countOpenComments,
   filterTasks,
   formatRelativeTime,
+  moveChecklistItem,
   parsedTasksToTaskItems,
   serializeToMarkdown,
   splitInlineNote,
   uid,
+  type DragItem,
+  type DropTarget,
 } from './utils/checklist';
 
 function getScopedAuthorKey(userUid: string): string {
@@ -147,6 +152,70 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 
 const EMPTY_STATE: ChecklistState = { title: '', tasks: [] };
 
+function resolveDropTargetFromPoint(
+  clientX: number,
+  clientY: number,
+  source: DragItem
+): DropTarget | null {
+  const hit = document.elementFromPoint(clientX, clientY);
+  if (!(hit instanceof Element)) return null;
+
+  const surfaceEl = hit.closest('[data-drop-surface]');
+  if (!(surfaceEl instanceof HTMLElement)) return null;
+
+  const surface = surfaceEl.dataset.dropSurface;
+  const taskId = surfaceEl.dataset.taskId;
+  if (!taskId) return null;
+
+  const rect = surfaceEl.getBoundingClientRect();
+
+  if (surface === 'subtask') {
+    const subtaskId = surfaceEl.dataset.subtaskId;
+    if (!subtaskId) return null;
+    if (source.kind === 'task' && source.taskId === taskId) return null;
+    if (
+      source.kind === 'subtask' &&
+      source.taskId === taskId &&
+      source.subtaskId === subtaskId
+    ) {
+      return null;
+    }
+    const position = clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+    return { kind: 'subtask', taskId, subtaskId, position };
+  }
+
+  if (surface === 'task') {
+    if (source.kind === 'task' && source.taskId === taskId) return null;
+    const ratio = rect.height > 0 ? (clientY - rect.top) / rect.height : 0.5;
+    if (ratio < 0.28) {
+      return { kind: 'task', taskId, position: 'before' };
+    }
+    if (ratio > 0.72) {
+      return { kind: 'task', taskId, position: 'after' };
+    }
+    if (source.kind === 'subtask' && source.taskId === taskId) {
+      return { kind: 'task', taskId, position: ratio < 0.5 ? 'before' : 'after' };
+    }
+    return { kind: 'task', taskId, position: 'into' };
+  }
+
+  if (surface === 'task-body') {
+    if (source.taskId === taskId) return null;
+    return { kind: 'task', taskId, position: 'into' };
+  }
+
+  if (surface === 'task-card') {
+    if (source.kind === 'task' && source.taskId === taskId) return null;
+    return {
+      kind: 'task',
+      taskId,
+      position: clientY < rect.top + rect.height / 2 ? 'before' : 'after',
+    };
+  }
+
+  return null;
+}
+
 function OwnerWorkspace() {
   // Auth state
   const [isCheckingAuth, setIsCheckingAuth] = useState(true);
@@ -208,6 +277,16 @@ function OwnerWorkspace() {
 
   const sessionGenerationRef = useRef(0);
   const workspaceLoadedForUidRef = useRef<string | null>(null);
+
+  // Pointer-based drag-and-drop state
+  const [draggingItem, setDraggingItem] = useState<DragItem | null>(null);
+  const [draggingLabel, setDraggingLabel] = useState('');
+  const [dragPointer, setDragPointer] = useState<{ x: number; y: number } | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
+  const draggingItemRef = useRef<DragItem | null>(null);
+  const dropTargetRef = useRef<DropTarget | null>(null);
+  const tasksRef = useRef<TaskItem[]>([]);
+  tasksRef.current = state.tasks;
 
   const pushToast = useCallback((text: string, tone: 'default' | 'error' = 'default') => {
     const id = uid('toast');
@@ -841,6 +920,112 @@ function OwnerWorkspace() {
     }));
   };
 
+  const clearDragState = useCallback(() => {
+    draggingItemRef.current = null;
+    dropTargetRef.current = null;
+    setDraggingItem(null);
+    setDraggingLabel('');
+    setDragPointer(null);
+    setDropTarget(null);
+  }, []);
+
+  const handleStartDrag = useCallback(
+    (item: DragItem, label: string, clientX: number, clientY: number) => {
+      draggingItemRef.current = item;
+      dropTargetRef.current = null;
+      setDraggingItem(item);
+      setDraggingLabel(label);
+      setDragPointer({ x: clientX, y: clientY });
+      setDropTarget(null);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!draggingItem) return;
+
+    const prevUserSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'grabbing';
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const source = draggingItemRef.current;
+      if (!source) return;
+      setDragPointer({ x: event.clientX, y: event.clientY });
+
+      // Gentle auto-scroll near viewport top/bottom edges
+      const edge = 68;
+      if (event.clientY < edge) {
+        window.scrollBy(0, -10);
+      } else if (event.clientY > window.innerHeight - edge) {
+        window.scrollBy(0, 10);
+      }
+
+      const nextTarget = resolveDropTargetFromPoint(event.clientX, event.clientY, source);
+      dropTargetRef.current = nextTarget;
+      setDropTarget(nextTarget);
+    };
+
+    const finishDrag = () => {
+      const source = draggingItemRef.current;
+      const target = dropTargetRef.current;
+      clearDragState();
+      if (!source || !target) return;
+
+      const result = moveChecklistItem(tasksRef.current, source, target);
+      if (!result.ok) {
+        if (result.reason === 'limit') {
+          pushToast(
+            `A task can hold up to ${MAX_SUBTASKS_PER_TASK} subtasks.`,
+            'error'
+          );
+        }
+        return;
+      }
+
+      setState((prev) => ({ ...prev, tasks: result.tasks }));
+
+      if (source.kind === 'task' && (target.position === 'into' || target.kind === 'subtask')) {
+        pushToast(
+          result.flattenedCount > 0
+            ? `Moved as subtask (with ${result.flattenedCount} ${
+                result.flattenedCount === 1 ? 'child' : 'children'
+              }) — click Save`
+            : 'Moved as subtask — click Save'
+        );
+      } else if (
+        source.kind === 'subtask' &&
+        target.kind === 'task' &&
+        target.position !== 'into'
+      ) {
+        pushToast('Promoted to main task — click Save');
+      } else {
+        pushToast('Order updated — click Save');
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        clearDragState();
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerup', finishDrag);
+    window.addEventListener('pointercancel', clearDragState);
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.body.style.userSelect = prevUserSelect;
+      document.body.style.cursor = prevCursor;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', finishDrag);
+      window.removeEventListener('pointercancel', clearDragState);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [draggingItem, clearDragState, pushToast]);
+
   // Owner comment actions (saved live to Firestore)
   const handleAddComment = async (text: string) => {
     if (!drawerTarget || !activeProject) return;
@@ -1208,6 +1393,9 @@ function OwnerWorkspace() {
                     task={task}
                     visibleSubtasks={visibleSubtasks}
                     activeTarget={drawerTarget}
+                    draggingItem={draggingItem}
+                    dropTarget={dropTarget}
+                    onStartDrag={handleStartDrag}
                     onToggleTask={handleToggleTask}
                     onToggleCollapse={handleToggleCollapse}
                     onDeleteTask={handleDeleteTask}
@@ -1335,6 +1523,20 @@ function OwnerWorkspace() {
         onConfirm={handleConfirmDiscard}
         onCancel={() => setDiscardTarget(null)}
       />
+
+      {draggingItem && dragPointer && (
+        <div
+          aria-hidden="true"
+          style={{
+            left: Math.min(window.innerWidth - 220, dragPointer.x + 14),
+            top: Math.max(12, Math.min(window.innerHeight - 52, dragPointer.y + 12)),
+          }}
+          className="pointer-events-none fixed z-50 flex max-w-[260px] items-center gap-2 rounded-lg border border-indigo-400 bg-white/95 px-3 py-2 text-[13px] font-medium text-slate-900 shadow-xl shadow-slate-900/15 backdrop-blur-xs"
+        >
+          <GripVertical className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+          <span className="truncate">{draggingLabel}</span>
+        </div>
+      )}
 
       <ToastContainer toasts={toasts} />
     </div>

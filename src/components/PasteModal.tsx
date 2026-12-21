@@ -106,21 +106,20 @@ export function PasteModal({ open, onClose, onImport }: PasteModalProps) {
               />
 
               <p className="rounded-lg border border-slate-200/80 bg-slate-50 px-3 py-2 text-[12px] leading-relaxed text-slate-600">
-                Top-level lines become <strong className="text-slate-900">main tasks</strong>.
-                Indented lines (2+ spaces or tab) become{' '}
-                <strong className="text-slate-900">subtasks</strong>. Supports{' '}
+                Numbered lines (like{' '}
+                <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] border border-slate-200">
+                  1. Website Phase
+                </code>
+                ) become <strong className="text-slate-900">main tasks</strong>, and lines or{' '}
                 <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] border border-slate-200">
                   - [ ]
-                </code>
-                ,{' '}
-                <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] border border-slate-200">
-                  - [x]
-                </code>
-                , bullets, numbers, and{' '}
+                </code>{' '}
+                items beneath them automatically become{' '}
+                <strong className="text-slate-900">subtasks</strong> (indented lines work too). Add{' '}
                 <code className="rounded bg-white px-1 py-0.5 font-mono text-[11px] border border-slate-200">
                   :: note
-                </code>
-                .
+                </code>{' '}
+                for descriptions.
               </p>
             </div>
 
